@@ -256,3 +256,5 @@ cython_debug/
 #.idea/
 
 data
+flower_data
+corrupted_flower_data
