@@ -3,7 +3,7 @@ import sys
 
 import matplotlib.pyplot as plt
 from directory_tree import DisplayTree
-from fastai.vision.all import show_image, show_titled_image
+from fastai.torch_core import show_image, show_titled_image
 from tqdm.auto import tqdm
 
 
