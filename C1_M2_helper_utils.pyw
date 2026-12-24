@@ -1,205 +1,330 @@
-import random
-import torch
-
-import numpy as np
 import matplotlib.pyplot as plt
-from matplotlib.ticker import MaxNLocator
-from PIL import Image
+import numpy as np
+import torch
+from sklearn.metrics import accuracy_score
+from torchvision import datasets, transforms
+from torchvision.transforms import functional as F
 
 
+letter_ref = [
+    "Dear Laurence",
+    "Hope the PyTorch course is going well",
+    "Do notforget to keep the labs interesting and engaging",
+    "Maybe the students could decode my messy handwriting",
+    "That might be a bit too challenging though",
+    "I am impressed you are able to read this",
+]
 
-def display_image(image, label, title, num_ticks=6, show_values=True):
+
+path_data = "./EMNIST_data"
+
+
+def load_hidden_message_images(file_name="hidden_message_images.pkl"):
     """
-    Displays an image with its corresponding label and title.
-
-    This function handles different image formats (PIL Image and PyTorch Tensor),
-    normalizes the display range, and optionally overlays pixel values on the image.
+    Loads hidden message images from a pickle file.
 
     Args:
-        image: The image data to be displayed. Can be a PIL Image or a PyTorch Tensor.
-        label: The label associated with the image.
-        title: The title for the plot.
-        num_ticks (int, optional): The number of ticks to display on the color bar. Defaults to 6.
-        show_values (bool, optional): If True, overlays the numerical value of each pixel on the image. Defaults to True.
+        file_name (str): The name of the file to load the images from.
+
+    Returns:
+        message_imgs (list): A list containing the loaded message images.
     """
-    # Initialize variables for value range and image data.
-    vmin_val, vmax_val = None, None
-    image_data = None
+    # Open the specified file in read-binary mode
+    with open(file_name, "rb") as f:
+        # Import the pickle module
+        import pickle
 
-    # Check if the input is a PIL Image.
-    if isinstance(image, Image.Image):
-        # Set the value range for a standard 8-bit image.
-        vmin_val = 0
-        vmax_val = 255
-        # Convert the PIL Image to a NumPy array.
-        image_data = np.array(image)
-    # Check if the input is a PyTorch Tensor.
-    elif isinstance(image, torch.Tensor):
-        # Convert the tensor to a NumPy array and remove any single-dimensional entries.
-        image_np = image.numpy().squeeze()
-        # Determine the min and max values from the tensor for normalization.
-        vmin_val = image_np.min()
-        vmax_val = image_np.max()
-        # Assign the NumPy array to image_data.
-        image_data = image_np
-    # Handle unsupported image types.
-    else:
-        print("Warning: Unsupported image type.")
-        return
-
-    # Create a new figure for the plot.
-    plt.figure(figsize=(9, 9))
-    # Display the image data as a grayscale image.
-    plt.imshow(image_data, cmap='gray', vmin=vmin_val, vmax=vmax_val)
-    # Set the title of the plot with the provided title and label.
-    plt.title(f'{title} | Label: {label}')
-
-    # Check if pixel values should be displayed on the image.
-    if show_values:
-        # Calculate a threshold to determine the color of the text (black or white).
-        threshold = (vmin_val + vmax_val) / 2.0
-        # Get the dimensions of the image.
-        height, width = image_data.shape
+        # Load the data from the file
+        message_imgs = pickle.load(f)
         
-        # Iterate over each pixel to display its value.
-        for y in range(height):
-            for x in range(width):
-                # Get the pixel value.
-                value = image_data[y, x]
-                # Set text color based on the pixel's brightness.
-                text_color = "white" if value < threshold else "black"
-                
-                # Format the text to display, handling integers and floats differently.
-                text_to_display = f"{value:.0f}" if isinstance(value, np.integer) else f"{value:.1f}"
-                
-                # Add the pixel value as text to the plot.
-                plt.text(x, y, text_to_display, 
-                         ha="center", va="center", color=text_color, fontsize=6)
+    # Return the loaded images
+    return message_imgs
 
-    # Add a grid to the plot.
-    plt.grid(True, color='red', alpha=0.3, zorder=2)
-    # Set the x-axis ticks.
-    plt.xticks(np.arange(0, 28, 4))
-    # Set the y-axis ticks.
-    plt.yticks(np.arange(0, 28, 4))
-    
-    # Add a color bar to the plot.
-    cbar = plt.colorbar()
-    # Create evenly spaced ticks for the color bar.
-    ticks = np.linspace(vmin_val, vmax_val, num=num_ticks)
-    # Set the ticks on the color bar.
-    cbar.set_ticks(ticks)
-    # Format the tick labels on the color bar.
-    cbar.ax.set_yticklabels([f'{t:.2f}' for t in ticks])
 
-    # Show the final plot.
-    plt.show()
-    
-    
-    
-def display_predictions(model, test_loader, device):
+def decode_word_imgs(word_imgs, model, device):
     """
-    Displays a grid of predictions for one random sample from each class.
+    Decodes a sequence of character images into a single word string using a 
+    provided classification model.
 
     Args:
-        model: The trained PyTorch model.
-        test_loader: The DataLoader for the test set.
-        device: The device (e.g., 'cuda' or 'cpu') to run inference on.
+        word_imgs (list): A collection of image tensors representing 
+            individual characters in a word.
+        model (torch.nn.Module): The trained neural network model used to 
+            predict the character from the image.
+        device (torch.device): The computation device to which the tensors 
+            should be moved before inference.
+
+    Returns:
+        decoded_word (str): The concatenated string of predicted characters 
+            forming the complete word.
     """
-    # Ensures the model is on the specified device and in evaluation mode.
-    model.to(device)
+    # Set the model to evaluation mode
     model.eval()
-
-    # Creates a dictionary to store indices for each class.
-    class_indices = {i: [] for i in range(10)}
     
-    # Populates the dictionary with the indices of all samples for each class.
-    for idx, (_, label) in enumerate(test_loader.dataset):
-        class_indices[label].append(idx)
-        
-    # Selects one random index from the list of indices for each class.
-    random_indices = [random.choice(indices) for indices in class_indices.values()]
+    # Initialize an empty list to store the predicted characters
+    decoded_chars = []
     
-    # Retrieves the images and corresponding labels using the randomly selected indices.
-    sample_images = torch.stack([test_loader.dataset[i][0] for i in random_indices])
-    sample_labels = [test_loader.dataset[i][1] for i in random_indices]
-
-    # Temporarily disables gradient calculation for inference.
+    # Disable gradient calculation for inference
     with torch.no_grad():
-        # Passes the selected images through the model to get outputs.
-        outputs = model(sample_images.to(device))
-        # Gets the predicted class for each image.
-        _, predictions = torch.max(outputs, 1)
+        # Iterate through each character image in the provided sequence
+        for char_img in word_imgs:
+            # Add a batch dimension to the tensor and move to target device
+            char_img = char_img.unsqueeze(0).to(
+                device
+            ) 
+            
+            # Forward pass to predict the character probabilities
+            output = model(char_img)
+            
+            # Extract the predicted class index with the highest probability
+            _, predicted = output.max(1)
+            
+            # Retrieve the numerical value of the prediction
+            predicted_label = predicted.item()
+            
+            # Convert the predicted label to corresponding lowercase letter
+            lowercase_char = chr(ord("a") + predicted_label)
+            
+            # Append the predicted character to the list
+            decoded_chars.append(f"{lowercase_char}")
+            
+    # Join the list of individual characters to form the final decoded word
+    decoded_word = "".join(decoded_chars)
+    
+    # Return the final string
+    return decoded_word
 
-    # Creates a figure and a grid of subplots for displaying the images.
-    fig, axes = plt.subplots(2, 5, figsize=(12, 6))
-    # Sets a main title for the entire figure.
-    fig.suptitle('Model Predictions for a Sample of Each Class', fontsize=16)
 
-    # Iterates through the subplots to display each image and its prediction.
-    for i, ax in enumerate(axes.flat):
-        # Extracts and prepares the image, true label, and predicted label for display.
-        image = sample_images[i].cpu().squeeze()
-        true_label = sample_labels[i]
-        predicted_label = predictions[i].item()
-
-        # Displays the image on the current subplot.
-        ax.imshow(image, cmap='gray')
-        
-        # Sets the title of the subplot, with color indicating if the prediction is correct.
-        title_color = 'green' if true_label == predicted_label else 'red'
-        ax.set_title(f"True: {true_label}\nPred: {predicted_label}", color=title_color)
-        
-        # Hides the axes for a cleaner visual.
-        ax.axis('off')
-
-    # Adjusts the layout to prevent titles and labels from overlapping.
-    plt.tight_layout(rect=[0, 0, 1, 0.96])
-    
-    # Adjusts the vertical spacing between subplots.
-    plt.subplots_adjust(hspace=0.3)
-    
-    # Displays the plot.
-    plt.show()
-    
-    
-    
-def plot_metrics(train_loss, test_acc):
+def visualize_image(img, label=None, ax=None):
     """
-    Displays side-by-side plots for training loss and test accuracy over epochs.
+    Visualizes an EMNIST image with its label. If an axis is provided, 
+    plots on that axis; otherwise, creates a new figure.
 
     Args:
-        train_loss (list): A list of floating-point numbers representing the
-                           average training loss for each epoch.
-        test_acc (list): A list of floating-point numbers representing the
-                         test accuracy for each epoch.
+        img (np.ndarray): The image array to display.
+        label (int): The numeric EMNIST label. If None, no title is shown.
+        ax (matplotlib.axes.Axes): Axis to plot on. If None, creates a 
+            new figure.
     """
-    # Get the number of epochs from the length of the loss list
-    num_epochs = len(train_loss)
-    # Create a 1-based epoch range for the x-axis
-    epochs = range(1, num_epochs + 1)
+    # Check if the image is a PyTorch tensor and convert to numpy array
+    if isinstance(img, torch.Tensor):
+        # Squeeze the tensor to remove single-dimensional entries
+        img = img.numpy().squeeze()
+    # Check if the image is a numpy array
+    elif isinstance(img, np.ndarray):
+        # Check if the array has three dimensions
+        if img.ndim == 3:
+            # Extract the first channel of the image
+            img = img[:, :, 0]
 
-    # Create a figure and a set of subplots (1 row, 2 columns)
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 6))
+    # Check if a label is provided for the title
+    if label is not None:
+        # Convert the label to uppercase and lowercase characters
+        uppercase_char, lowercase_char = convert_emnist_label_to_char(label)
+        
+        # Create a formatted title string
+        title = f"EMNIST Letter: {uppercase_char}/{lowercase_char}"
+    else:
+        # Set the title to None if no label is provided
+        title = None
 
-    # --- Plot 1: Training Loss ---
-    ax1.plot(epochs, train_loss, marker='o', linestyle='-', color='royalblue')
-    ax1.set_title('Training Loss Over Epochs', fontsize=14)
-    ax1.set_xlabel('Epoch', fontsize=12)
-    ax1.set_ylabel('Loss', fontsize=12)
-    ax1.grid(True)
-    # Ensure the x-axis ticks are integers
-    ax1.xaxis.set_major_locator(MaxNLocator(integer=True))
+    # Check if an axis is provided for plotting
+    if ax is None:
+        # Create a new figure and axis with specific dimensions
+        fig, ax = plt.subplots(figsize=(5, 5))
+        
+        # Set a flag to display the colorbar
+        show_colorbar = True
+    else:
+        # Disable the colorbar display
+        show_colorbar = False
 
-    # --- Plot 2: Test Accuracy ---
-    ax2.plot(epochs, test_acc, marker='o', linestyle='-', color='red')
-    ax2.set_title('Test Accuracy Over Epochs', fontsize=14)
-    ax2.set_xlabel('Epoch', fontsize=12)
-    ax2.set_ylabel('Accuracy (%)', fontsize=12)
-    ax2.grid(True)
-    # Ensure the x-axis ticks are integers
-    ax2.xaxis.set_major_locator(MaxNLocator(integer=True))
+    # Display the image on the axis using a grayscale colormap
+    im = ax.imshow(img, cmap="gray")
+    
+    # Set the x-axis tick marks
+    ax.set_xticks(np.arange(0, 28, 1))
+    
+    # Set the y-axis tick marks
+    ax.set_yticks(np.arange(0, 28, 1))
+    
+    # Set the size of the tick labels
+    ax.tick_params(labelsize=6)
+    
+    # Enable the grid on the axis with specific color and transparency
+    ax.grid(True, color="red", alpha=0.3)
+    
+    # Check if a title string was created
+    if title:
+        # Set the title of the axis
+        ax.set_title(title)
 
-    # Adjust layout to prevent overlap and display the plots
-    plt.tight_layout()
-    plt.show()
+    # Check if the colorbar flag is enabled
+    if show_colorbar:
+        # Add a colorbar to the plot
+        plt.colorbar(im, ax=ax)
+        
+        # Display the plot
+        plt.show()
+
+
+def display_data_loader_contents(data_loader):
+    """
+    Displays the contents of the data loader including sizes and shapes.
+
+    Args:
+        data_loader (torch.utils.data.DataLoader): The data loader to 
+            display.
+    """
+    # Begin exception handling block
+    try:
+        # Print the total number of images in the dataset
+        print("Total number of images in dataset:", len(data_loader.dataset))
+        
+        # Print the total number of batches in the data loader
+        print("Total number of batches:", len(data_loader))
+        
+        # Iterate through the batches in the data loader
+        for batch_idx, (data, labels) in enumerate(data_loader):
+            # Print the current batch number
+            print(f"--- Batch {batch_idx + 1} ---")
+            
+            # Print the shape of the data tensor
+            print(f"Data shape: {data.shape}")
+            
+            # Print the shape of the labels tensor
+            print(f"Labels shape: {labels.shape}")
+            
+            # Exit the loop after displaying the first batch
+            break
+            
+    # Catch iteration exceptions if the data loader is empty
+    except StopIteration:
+        # Print a message indicating the data loader is empty
+        print("data loader is empty.")
+        
+    # Catch any other general exceptions
+    except Exception as e:
+        # Print the specific error message
+        print(f"An error occurred: {e}")
+
+
+def evaluate_per_class(model, test_loader, device):
+    """
+    Evaluates the model's accuracy for each individual class.
+
+    Args:
+        model (torch.nn.Module): The trained PyTorch model.
+        test_loader (torch.utils.data.DataLoader): DataLoader for the 
+            test dataset.
+        device (torch.device): Device to run the model on.
+
+    Returns:
+        class_accuracies (dict): A dictionary containing accuracy for each 
+            class letter.
+    """
+    # Set the model to evaluation mode
+    model.eval()
+    
+    # Initialize an empty list to store all target labels
+    all_targets = []
+    
+    # Initialize an empty list to store all predicted labels
+    all_predictions = []
+
+    # Disable gradient calculation for evaluation
+    with torch.no_grad():
+        # Iterate through inputs and targets in the test loader
+        for inputs, targets in test_loader:
+            # Move inputs and targets to the specified computation device
+            inputs, targets = inputs.to(device), targets.to(device)
+
+            # Shift target labels down by a single value
+            targets = targets - 1
+
+            # Generate model outputs from the inputs
+            outputs = model(inputs)
+            
+            # Extract the highest probability predictions
+            _, predicted = outputs.max(1)
+
+            # Append the target labels to the storage list
+            all_targets.extend(targets.cpu().numpy())
+            
+            # Append the predicted labels to the storage list
+            all_predictions.extend(predicted.cpu().numpy())
+
+    # Initialize an empty dictionary for class accuracies
+    class_accuracies = {}
+
+    # Iterate through the possible class indices
+    for class_idx in range(26):
+        # Extract targets matching the current class index
+        class_targets = [
+            t for t, p in zip(all_targets, all_predictions) if t == class_idx
+        ]
+        
+        # Extract predictions matching the current class index
+        class_predictions = [
+            p for t, p in zip(all_targets, all_predictions) if t == class_idx
+        ]
+
+        # Check if there are any targets for the current class
+        if len(class_targets) > 0:
+            # Calculate and store the accuracy score for the class
+            class_accuracies[chr(65 + class_idx)] = accuracy_score(
+                class_targets, class_predictions
+            )
+        else:
+            # Set a default accuracy of zero if the class is empty
+            class_accuracies[chr(65 + class_idx)] = 0.0
+
+    # Return the final dictionary of accuracies
+    return class_accuracies
+
+
+def save_student_model(model, filename="trained_student_model.pth"):
+    """
+    Saves the student's trained model and metadata to a file.
+
+    Args:
+        model (torch.nn.Module): The student's trained model.
+        filename (str): The filename to save to.
+    """
+    # Create a dictionary containing the model state
+    save_dict = {"model": model}
+    
+    # Save the dictionary to the specified file path
+    torch.save(save_dict, filename)
+    
+    # Print a confirmation message indicating the save location
+    print(f"Model saved to {filename}")
+
+
+def convert_emnist_label_to_char(label):
+    """
+    Converts an EMNIST label to corresponding uppercase and lowercase letters.
+
+    Args:
+        label (int): The numeric EMNIST label.
+
+    Returns:
+        char_tuple (tuple): A tuple containing the uppercase and lowercase 
+            characters.
+    """
+    # Check if the label is within the valid range
+    if not (1 <= label <= 26):
+        # Raise an error if the label is invalid
+        raise ValueError("Label must be between 1 and 26 inclusive.")
+
+    # Calculate the uppercase character based on the label
+    uppercase_char = chr(64 + label)
+    
+    # Calculate the lowercase character based on the label
+    lowercase_char = chr(96 + label)
+
+    # Group characters into a tuple variable
+    char_tuple = (uppercase_char, lowercase_char)
+
+    # Return the character tuple
+    return char_tuple
